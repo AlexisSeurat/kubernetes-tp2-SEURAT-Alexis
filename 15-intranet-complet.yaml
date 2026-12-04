@@ -1,0 +1,198 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: portal
+  namespace: intranet
+  labels:
+    app: intranet
+    component: portal
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: intranet
+      component: portal
+  template:
+    metadata:
+      labels:
+        app: intranet
+        component: portal
+    spec:
+      initContainers:
+      - name: init-html
+        image: busybox:1.36
+        command: ["/bin/sh", "-c", "echo '<h1>Portail Intranet Entreprise</h1>' > /work/index.html"]
+        volumeMounts:
+        - name: html-vol
+          mountPath: /work
+      containers:
+      - name: nginx
+        image: nginx:1.27
+        ports:
+        - containerPort: 80
+        volumeMounts:
+        - name: html-vol
+          mountPath: /usr/share/nginx/html
+      volumes:
+      - name: html-vol
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: portal
+  namespace: intranet
+  labels:
+    app: intranet
+spec:
+  type: NodePort
+  selector:
+    app: intranet
+    component: portal
+  ports:
+  - port: 80
+    targetPort: 80
+    nodePort: 30080
+---
+# --- 2. API (3 replicas traefik/whoami:v1.10 + probes + RollingUpdate 0 downtime) ---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: intranet
+  labels:
+    app: intranet
+    component: api
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: intranet
+      component: api
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: intranet
+        component: api
+    spec:
+      containers:
+      - name: whoami
+        image: traefik/whoami:v1.10
+        ports:
+        - containerPort: 80
+        resources:
+          requests:
+            cpu: "50m"
+            memory: "32Mi"
+          limits:
+            cpu: "100m"
+            memory: "64Mi"
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 80
+          initialDelaySeconds: 2
+          periodSeconds: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: intranet
+  labels:
+    app: intranet
+spec:
+  type: ClusterIP
+  selector:
+    app: intranet
+    component: api
+  ports:
+  - port: 80
+    targetPort: 80
+---
+# --- 3. FILES (1 replica nginx:1.27 + PV/PVC + nodeSelector role=storage) ---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-intranet-files
+  labels:
+    app: intranet
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: manual-intranet
+  hostPath:
+    path: /tmp/intranet-files
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-intranet-files
+  namespace: intranet
+  labels:
+    app: intranet
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: manual-intranet
+  resources:
+    requests:
+      storage: 500Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: files
+  namespace: intranet
+  labels:
+    app: intranet
+    component: files
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: intranet
+      component: files
+  template:
+    metadata:
+      labels:
+        app: intranet
+        component: files
+    spec:
+      nodeSelector:
+        role: storage
+      containers:
+      - name: nginx
+        image: nginx:1.27
+        ports:
+        - containerPort: 80
+        volumeMounts:
+        - name: files-storage
+          mountPath: /usr/share/nginx/html
+      volumes:
+      - name: files-storage
+        persistentVolumeClaim:
+          claimName: pvc-intranet-files
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: files
+  namespace: intranet
+  labels:
+    app: intranet
+spec:
+  type: ClusterIP
+  selector:
+    app: intranet
+    component: files
+  ports:
+  - port: 80
+    targetPort: 80
