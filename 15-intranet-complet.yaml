@@ -54,7 +54,6 @@ spec:
     targetPort: 80
     nodePort: 30080
 ---
-# --- 2. API (3 replicas traefik/whoami:v1.10 + probes + RollingUpdate 0 downtime) ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -115,7 +114,6 @@ spec:
   - port: 80
     targetPort: 80
 ---
-# --- 3. FILES (1 replica nginx:1.27 + PV/PVC + nodeSelector role=storage) ---
 apiVersion: v1
 kind: PersistentVolume
 metadata:
